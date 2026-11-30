@@ -49,8 +49,6 @@ const SUPABASE_URL = "https://yxgepmxgwvcblrrhckus.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_gAO8G4Hm634KtDlnZDoRag_gmGjOnfj";
 const TEMPLATE_URL = "https://docs.google.com/document/d/1ZiWk-n4Kz8W2jOWDZAfcPFgsX0LICIzm/edit?usp=sharing&ouid=107856581458706219784&rtpof=true&sd=true"; // (opsional) link unduh Template_Soal_CBT.docx yang Anda unggah ke Google Drive/hosting
 const sb = IS_PREVIEW ? null : createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-
-
 // ===== UTIL =====
 const $=(s)=>document.querySelector(s),R=h=>$('#root').innerHTML=h,modal=h=>$('#modal').innerHTML=h?`<div class="ov"><div class="g mb">${h}</div></div>`:'';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -128,7 +126,10 @@ async function bakAmbil(t){const out=[];for(let o=0;;o+=1000){const r=await rpc(
 function bakFile(obj,nama){const b=new Blob([JSON.stringify(obj)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=nama;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500)}
 
 // ===== LAPISAN DATA =====
-const rpc=async(n,a)=>{if(IS_PREVIEW)return PV[n](a);const r=await sb.rpc(n,a);if(r.error)throw r.error;return r.data};
+const rpc0=async(n,a)=>{if(IS_PREVIEW)return PV[n](a);const r=await sb.rpc(n,a);if(r.error)throw r.error;return r.data};
+/* panggilan inti ujian siswa diberi batas waktu agar koneksi yang menggantung tidak membuat penyimpanan/pengecekan macet */
+const RPCT=new Set(['simpan_jawaban','sesi_cek','sesi_status','submit_dan_hitung_nilai']);
+const rpc=(n,a)=>RPCT.has(n)&&!IS_PREVIEW?Promise.race([rpc0(n,a),new Promise((_,j)=>setTimeout(()=>j(new Error('Koneksi lambat atau terputus (timeout)')),20000))]):rpc0(n,a);
 const T={
  async all(t,sel='*',ord='created_at',asc=false){if(IS_PREVIEW)return M[t].slice();const r=await sb.from(t).select(sel).order(ord,{ascending:asc});if(r.error)throw r.error;return r.data},
  async put(t,o){if(IS_PREVIEW){const i=M[t].findIndex(x=>x.id==o.id);i<0?M[t].unshift(o):M[t][i]={...M[t][i],...o};return o}const r=await sb.from(t).upsert(o).select().single();if(r.error)throw r.error;return r.data},
@@ -433,6 +434,7 @@ const A={
     BAK=null;await loadCfg();toast('Restore selesai: '+tot+' baris dipulihkan',6000);render()}
   catch(e){toast('Restore terhenti: '+(e.message||e)+'. Data yang sudah masuk aman; Anda dapat mengulang restore dengan berkas yang sama.',9000)}},
  togglePw(el){const i=document.getElementById(el.dataset.for);if(!i)return;const show=i.type=='password';i.type=show?'text':'password';el.innerHTML=show?EYEOFF:EYE;el.setAttribute('aria-label',show?'Sembunyikan password':'Tampilkan password');i.focus()},
+ relogin(){loginView()},
  async cabutLanjut(el){await Q.izinLanjut([el.dataset.id],false);toast('Izin lanjut dicabut');render()},
  async monLanjutSemua(){const a=MLJ.slice();if(!a.length)return;if(!confirm('Izinkan '+a.length+' siswa yang sedang ditampilkan untuk MELANJUTKAN ujian?\n\nMereka dapat login lagi dengan token yang sama dan melanjutkan jawaban serta sisa waktunya. Ujian harus berstatus Aktif.'))return;const n=await Q.izinLanjut(a,true);toast(n+' siswa boleh melanjutkan. Pastikan ujian berstatus Aktif.',4000);render()},
  async ujAktif(el){await Q.aktifkan(el.dataset.id);toast('Ujian diaktifkan. Siswa yang dihentikan & diberi izin dapat melanjutkan.',4000);render()},
@@ -458,22 +460,25 @@ ${IS_PREVIEW?'<div class="bar" style="justify-content:center"><button class="by"
 function tokenView(n){try{localStorage.setItem('cbt_nm',n||'')}catch(e){}R(`<div class="lg"><div class="g" style="padding:26px;width:min(400px,100%)">${brand(48)}<h3 style="margin-top:0">Halo, ${esc(n)} 👋</h3><label>Token Ujian</label><input id="tk" maxlength="6" style="text-transform:uppercase;font-size:22px;text-align:center;letter-spacing:6px"><button style="width:100%" data-a="tokenGo">Mulai / Lanjutkan Ujian</button><p style="text-align:center"><a href="#" data-a="logoutS">Keluar</a></p>${IS_PREVIEW?'<p style="text-align:center"><small>Preview: token <b>ABC123</b></small></p>':''}</div></div>`)}
 
 // ===== MESIN UJIAN SISWA =====
-async function loadExam(kode){let d;try{d=await rpc('mulai_ujian',{p_token:TOK,p_kode:kode});d.at=Date.now();localStorage.setItem('cbt_pkg',JSON.stringify(d))}catch(e){const c=localStorage.getItem('cbt_pkg');if(c&&/fetch|network|Failed/i.test(e.message))d=JSON.parse(c);else{if(/SESI_HABIS/.test(e.message)){localStorage.removeItem('cbt_tok');TOK=null;loginView()}throw e}}
- localStorage.setItem('cbt_cur',kode);startExam(d)}
+async function loadExam(kode){let d;try{d=await rpc('mulai_ujian',{p_token:TOK,p_kode:kode});d.at=Date.now();try{localStorage.setItem('cbt_pkg',JSON.stringify(d))}catch(_){}}catch(e){const c=localStorage.getItem('cbt_pkg');if(c&&/fetch|network|Failed/i.test(e.message))d=JSON.parse(c);else{if(/SESI_HABIS/.test(e.message)){localStorage.removeItem('cbt_tok');TOK=null;loginView()}throw e}}
+ try{localStorage.setItem('cbt_cur',kode)}catch(_){}startExam(d)}
 function startExam(d){const s=d.sesi,r=rng(s.seed);let L=d.soal.slice().sort((a,b)=>a.id<b.id?-1:1);
  if(d.ujian.acak){L=shuf(L,r);L.forEach(q=>{if(q.tipe=='pg'||q.tipe=='pgk')q.opsi=shuf(q.opsi,r)})}
  let c=null;try{c=JSON.parse(localStorage.getItem('cbt_st_'+s.id))}catch(e){}
  EX={sid:s.id,L,i:0,off:d.server_now-(d.at||Date.now()),end:s.started+d.ujian.durasi*6e4,ans:{...s.jawaban,...(c?c.ans:{})},ragu:new Set([...s.ragu,...(c?c.ragu:[])]),pel:Math.max(s.pel,c?c.pel:0),dirty:true,bonus:new Set(),batas:d.ujian.batas_pel==null?5:+d.ujian.batas_pel,judul:d.ujian.judul,mapel:d.ujian.mapel||'',nama:d.nama||localStorage.getItem('cbt_nm')||'',sub:false,izinAt:s.izin_at,izin:s.izin};
- drawEx();if(EX.pel>EX.batas)hardWarn('Anda telah melebihi batas pelanggaran.');EX.iv=setInterval(tick,1000);const loop=()=>{EX.sv=setTimeout(async()=>{await flush(true);if(EX)loop()},25000+Math.random()*5000)};loop()}
-function persist(){localStorage.setItem('cbt_st_'+EX.sid,JSON.stringify({ans:EX.ans,ragu:[...EX.ragu],pel:EX.pel}));EX.dirty=true}
-async function flush(f){if(!EX||(!EX.dirty&&!f))return;try{const r=await rpc('simpan_jawaban',{p_token:TOK,p_sesi:EX.sid,p_jawaban:EX.ans,p_ragu:[...EX.ragu],p_pel:EX.pel});if(r&&r.izin)setIzin();if(r&&Array.isArray(r.bonus))EX.bonus=new Set(r.bonus);EX.dirty=false}catch(e){if(/SELESAI/.test(e.message||''))return chkStatus();console.warn('sync gagal, akan dicoba lagi',e)}}
+ drawEx();if(EX.pel>EX.batas)toast('Catatan: pelanggaran Anda sudah '+EX.pel+' (batas '+EX.batas+'). Tetaplah di halaman ujian.',6000);EX.iv=setInterval(tick,1000);const loop=()=>{EX.sv=setTimeout(async()=>{await flush(true);if(EX)loop()},25000+Math.random()*5000)};loop()}
+function persist(){try{localStorage.setItem('cbt_st_'+EX.sid,JSON.stringify({ans:EX.ans,ragu:[...EX.ragu],pel:EX.pel}))}catch(e){}EX.dirty=true}
+async function flush(f){if(!EX||(!EX.dirty&&!f))return;try{const r=await rpc('simpan_jawaban',{p_token:TOK,p_sesi:EX.sid,p_jawaban:EX.ans,p_ragu:[...EX.ragu],p_pel:EX.pel});if(r&&r.izin)setIzin();if(r&&Array.isArray(r.bonus))EX.bonus=new Set(r.bonus);EX.dirty=false}catch(e){if(/SESI_HABIS/.test(e.message||''))return sesiHabis();if(/SELESAI/.test(e.message||''))return chkStatus();console.warn('sync gagal, akan dicoba lagi',e)}}
 function setIzin(){if(!EX||EX.izin)return;EX.izin=true;fixBtn();try{navigator.vibrate&&navigator.vibrate([250,120,250])}catch(e){}
   modal(`<h3>✅ Anda boleh kirim jawaban sekarang</h3><p>Admin/pengawas telah mengizinkan Anda mengirim jawaban. Periksa kembali jawaban Anda, lalu tekan tombol <b>Kirim</b> bila sudah selesai.</p><div class="bar"><button data-a="close">OK</button></div>`);toast('Anda boleh kirim jawaban sekarang',8000)}
 async function chkStatus(){const X=EX;if(!X)return;X.chk=true;try{let r;try{r=await rpc('sesi_cek',{p_token:TOK,p_sesi:X.sid})}catch(e){r=await rpc('sesi_status',{p_token:TOK,p_sesi:X.sid})}
-  if(EX!==X||X.sub)return;const stt=String(r&&typeof r=='object'?r.status:r||'').toLowerCase();if(stt=='selesai'){if(r&&typeof r=='object'&&r.dihentikan===false)finish(true);else stopped();return}if(r&&typeof r=='object'&&r.izin)setIzin()}catch(e){}finally{X.chk=false}}
+  if(EX!==X||X.sub)return;const stt=String(r&&typeof r=='object'?r.status:r||'').toLowerCase();if(stt=='sesi_habis'){sesiHabis();return}if(stt=='selesai'){if(r&&typeof r=='object'&&r.dihentikan===false)finish(true);else stopped();return}if(r&&typeof r=='object'&&r.izin)setIzin()}catch(e){if(/SESI_HABIS/.test((e&&e.message)||''))sesiHabis()}finally{X.chk=false}}
 async function stopped(){if(!EX||EX.sub)return;EX.sub=true;const sid=EX.sid,jw=EX.ans,rg=[...EX.ragu],pl=EX.pel;let r={};try{r=await rpc('submit_dan_hitung_nilai',{p_token:TOK,p_sesi:sid,p_jawaban:jw,p_ragu:rg,p_pel:pl})||{}}catch(e){}
  clearInterval(EX.iv);clearTimeout(EX.sv);['cbt_cur','cbt_pkg','cbt_st_'+sid].forEach(k=>localStorage.removeItem(k));EX=null;if(document.fullscreenElement)document.exitFullscreen();
  R(`<div class="lg"><div class="g" style="padding:28px;text-align:center;width:min(420px,100%)">${logo(48)}<h2>⛔ Ujian Dihentikan</h2><p style="font-weight:700;color:#b91c1c;font-size:17px">Ujian Anda dihentikan, Hubungi Admin/Operator.</p><p><small>Jawaban yang sudah tersimpan tetap aman. Jika admin mengizinkan dan ujian diaktifkan kembali, Anda dapat masuk lagi dengan token yang sama dan melanjutkan (jawaban dan sisa waktu tetap).</small></p><button data-a="logoutS">Keluar</button></div></div>`);try{navigator.vibrate&&navigator.vibrate([300,150,300])}catch(e){}toast('Ujian Anda dihentikan, Hubungi Admin/Operator',8000)}
+function sesiHabis(){if(!EX)return;clearInterval(EX.iv);clearTimeout(EX.sv);EX=null;try{if(document.fullscreenElement)document.exitFullscreen()}catch(e){}
+ ['cbt_tok','cbt_cur','cbt_pkg'].forEach(k=>{try{localStorage.removeItem(k)}catch(e){}});TOK=null;
+ R(`<div class="lg"><div class="g" style="padding:28px;text-align:center;width:min(420px,100%)">${logo(48)}<h2>🔒 Sesi Login Berakhir</h2><p>Sesi login Anda direset oleh pengawas, atau akun ini dipakai login di perangkat lain.</p><p><small>Jawaban yang sudah Anda isi aman. Login kembali dan masukkan token yang sama untuk melanjutkan; jawaban dan sisa waktu tetap.</small></p><button data-a="relogin">Login Kembali</button></div></div>`)}
 const mmss=ms=>{const x=Math.max(0,Math.ceil(ms/1000));return Math.floor(x/60)+':'+String(x%60).padStart(2,'0')};
 function fixBtn(){const f=$('#fin');if(!f)return;const w=EX.izinAt-(Date.now()+EX.off),ok=EX.izin||w<=0;f.style.opacity=ok?1:.5;const f2=$('#fin2');if(f2)f2.style.opacity=ok?1:.5;const i=$('#fi');if(i)i.textContent=ok?(EX.izin?'Izin kirim diberikan oleh admin.':'Pengiriman dibuka. Pastikan semua soal terjawab & tidak ada ragu-ragu.'):'Tombol kirim dibuka dalam '+mmss(w)}
 function tick(){if(!EX)return;const l=EX.end-(Date.now()+EX.off);const s=Math.max(0,Math.floor(l/1000)),t=[Math.floor(s/3600),Math.floor(s%3600/60),s%60].map(x=>String(x).padStart(2,'0')).join(':');
@@ -491,15 +496,17 @@ function drawEx(){const X=EX,q=X.L[X.i],a=X.ans[q.id];let body;
 async function finish(auto){if(EX.sub)return;EX.sub=true;try{const r=await rpc('submit_dan_hitung_nilai',{p_token:TOK,p_sesi:EX.sid,p_jawaban:EX.ans,p_ragu:[...EX.ragu],p_pel:EX.pel});
   clearInterval(EX.iv);clearTimeout(EX.sv);['cbt_cur','cbt_pkg','cbt_st_'+EX.sid].forEach(k=>localStorage.removeItem(k));EX=null;if(document.fullscreenElement)document.exitFullscreen();
   R(`<div class="lg"><div class="g" style="padding:28px;text-align:center;width:min(420px,100%)">${logo(48)}<h2>✅ Ujian Selesai</h2>${r.tampil?`<p>Nilai Anda</p><h1 style="font-size:54px;margin:0">${r.skor}</h1>`:'<p>Jawaban Anda telah tersimpan. Nilai akan diumumkan oleh guru.</p>'}<button data-a="logoutS">Keluar</button></div></div>`)}
- catch(e){toast('Gagal mengirim: '+(e.message||'periksa koneksi')+'. Mencoba lagi...');setTimeout(()=>{if(EX)EX.sub=false},5000)}}
-function viol(m){if(!EX)return;EX.pel++;persist();toast('⚠ '+m+' (pelanggaran: '+EX.pel+')',5000);if(EX.pel>(EX.batas==null?5:EX.batas))hardWarn(m)}
-function hardWarn(m){let o=document.getElementById('hw');if(!o){o=document.createElement('div');o.id='hw';o.style.cssText='position:fixed;left:0;top:0;right:0;bottom:0;z-index:99999;background:rgba(127,29,29,.97);color:#fff;display:flex;align-items:center;justify-content:center;padding:20px;text-align:center;font-family:inherit';document.body.appendChild(o)}
- if(o._iv)clearInterval(o._iv);
- o.innerHTML=`<div style="max-width:520px"><div style="font-size:56px;line-height:1">⚠</div><h2 style="color:#fff;font-size:26px;margin:8px 0">PERINGATAN KERAS</h2><p style="font-size:17px;line-height:1.5;margin:6px 0">${esc(m||'Pelanggaran terdeteksi')}<br>Anda telah melakukan <b>${EX.pel} pelanggaran</b> (batas ${EX.batas}).</p><p style="font-size:15px;line-height:1.5;margin:6px 0">Pelanggaran lebih lanjut dapat menyebabkan ujian Anda <b>dihentikan oleh pengawas</b> dan dicatat dalam laporan. Tetaplah di halaman ujian dan jangan membuka aplikasi lain.</p><button id="hwb" disabled style="margin-top:12px;padding:12px 28px;font-size:18px;background:#fff;color:#7f1d1d;opacity:.6;border:0;border-radius:12px;font-weight:700">Saya Mengerti (5)</button></div>`;
+ catch(e){if(/SESI_HABIS/.test(e.message||'')){EX.sub=false;return sesiHabis()}toast('Gagal mengirim: '+(e.message||'periksa koneksi')+'. Mencoba lagi...');setTimeout(()=>{if(EX)EX.sub=false},5000)}}
+let VL=0;
+/* Satu kejadian (mis. pindah aplikasi + keluar layar penuh bersamaan) dihitung sekali: kejadian dalam 4 detik dianggap satu. */
+function viol(m){if(!EX||EX.sub)return;const n=Date.now();if(n-VL<4000)return;VL=n;EX.pel++;persist();toast('⚠ '+m+' (pelanggaran: '+EX.pel+')',5000);if(EX.pel>(EX.batas==null?5:EX.batas))hardWarn(m)}
+function hardWarn(m){const ex=document.getElementById('hw');if(ex){const c=ex.querySelector('#hwc');if(c&&EX)c.textContent=EX.pel;return}  /* layar merah sudah tampil: cukup perbarui angka, hitung mundur tidak diulang */
+ const o=document.createElement('div');o.id='hw';o.style.cssText='position:fixed;left:0;top:0;right:0;bottom:0;z-index:99999;background:rgba(127,29,29,.97);color:#fff;display:flex;align-items:center;justify-content:center;padding:20px;text-align:center;font-family:inherit';document.body.appendChild(o);
+ o.innerHTML=`<div style="max-width:520px"><div style="font-size:56px;line-height:1">⚠</div><h2 style="color:#fff;font-size:26px;margin:8px 0">PERINGATAN KERAS</h2><p style="font-size:17px;line-height:1.5;margin:6px 0">${esc(m||'Pelanggaran terdeteksi')}<br>Anda telah melakukan <b><span id="hwc">${EX.pel}</span> pelanggaran</b> (batas ${EX.batas}).</p><p style="font-size:15px;line-height:1.5;margin:6px 0">Pelanggaran lebih lanjut dapat menyebabkan ujian Anda <b>dihentikan oleh pengawas</b> dan dicatat dalam laporan. Tetaplah di halaman ujian dan jangan membuka aplikasi lain.</p><button id="hwb" disabled style="margin-top:12px;padding:12px 28px;font-size:18px;background:#fff;color:#7f1d1d;opacity:.6;border:0;border-radius:12px;font-weight:700">Saya Mengerti (5)</button></div>`;
  let t=5;const b=o.querySelector('#hwb');
- o._iv=setInterval(()=>{if(!EX){clearInterval(o._iv);o.remove();return}t--;if(t>0)b.textContent='Saya Mengerti ('+t+')';else{b.disabled=false;b.style.opacity=1;b.textContent='Saya Mengerti'}},1000);
+ o._iv=setInterval(()=>{if(!EX){clearInterval(o._iv);o.remove();return}if(document.hidden)return;t--;if(t>0)b.textContent='Saya Mengerti ('+t+')';else{clearInterval(o._iv);b.disabled=false;b.style.opacity=1;b.textContent='Saya Mengerti'}},1000);
  b.onclick=()=>{clearInterval(o._iv);o.remove();try{document.documentElement.requestFullscreen?.().catch(()=>{})}catch(e){}}}
-document.addEventListener('visibilitychange',()=>{if(EX&&document.hidden)viol('Anda berpindah tab/aplikasi!')});
+document.addEventListener('visibilitychange',()=>{if(!EX)return;if(document.hidden)viol('Anda berpindah tab/aplikasi!');else{if(VL)VL=Date.now();EX.chk=false;flush(true);chkStatus()}});
 document.addEventListener('fullscreenchange',()=>{if(EX&&!document.fullscreenElement)viol('Keluar dari layar penuh terdeteksi!')});
 window.addEventListener('online',()=>flush());
 
